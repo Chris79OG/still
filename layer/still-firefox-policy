@@ -1,0 +1,61 @@
+#!/bin/bash
+# Still: keeps Firefox clean (uBlock Origin offline XPI, tracking protection, zero sponsored clutter,
+# bookmarks toolbar visible, optional German language pack when STILL_LANG=de).
+# Run by apply.sh and automatically after every Firefox package update via pacman hook.
+set -eu
+tpl=${1:-/usr/local/share/still/firefox-policies.json}
+out=${STILL_FF_POLICY_OUT:-/etc/firefox/policies/policies.json}
+ext_dir=${STILL_FF_EXT_DIR:-/usr/lib/firefox/distribution/extensions}
+st=${STILL_STATE_DIR:-/var/lib/still}
+mark=${STILL_FF_MARK:-$st/firefox-langpack-version}
+
+STILL_LANG=${STILL_LANG:-}
+if [[ -z $STILL_LANG && -r /etc/still/still.conf ]]; then
+  STILL_LANG=$(sed -n 's/^STILL_LANG=//p' /etc/still/still.conf | tr -d '"' | tr -d "'" | head -1)
+fi
+STILL_LANG=${STILL_LANG:-en}
+
+ff=$(pacman -Q firefox 2>/dev/null | awk '{print $2}'); ff=${ff%-*}; ff=${ff#*:}
+
+mkdir -p "${out%/*}" "$st"
+if [[ $STILL_LANG == de ]]; then
+  new=$(jq '.policies.RequestedLocales = ["de"]' "$tpl")
+else
+  new=$(cat "$tpl")
+fi
+if [[ ! -f $out || $(cat "$out") != "$new" ]]; then
+  printf '%s\n' "$new" >"$out.still-new"; chmod 0644 "$out.still-new"; mv -f "$out.still-new" "$out"
+  echo "Firefox policy written (lang=$STILL_LANG, uBlock Origin)"
+fi
+
+owned() { [[ -f $1 && -f $2 ]] && [[ $(sha256sum <"$1" | cut -d' ' -f1) == "$(cat "$2")" ]]; }
+place() {
+  mkdir -p "${1%/*}" "$st"
+  if curl -fsSL --retry 3 -o "$1.still-new" "$2"; then
+    chmod 0644 "$1.still-new"; mv -f "$1.still-new" "$1"; sha256sum <"$1" | cut -d' ' -f1 >"$3"; echo "$4 placed"
+  else
+    rm -f "$1.still-new"; echo "$4 could not be fetched (no network?)" >&2; return 1
+  fi
+}
+
+rc=0
+ub="$ext_dir/uBlock0@raymondhill.net.xpi"
+if [[ ! -e $ub ]]; then
+  place "$ub" "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi" "$st/firefox-ublock.sha256" "uBlock Origin XPI" || rc=1
+elif ! owned "$ub" "$st/firefox-ublock.sha256"; then
+  rm -f "$st/firefox-ublock.sha256"; echo "Existing uBlock Origin XPI not owned by Still: left untouched"
+fi
+
+if [[ $STILL_LANG == de && -n $ff ]]; then
+  xpi="$ext_dir/langpack-de@firefox.mozilla.org.xpi"
+  if [[ -e $xpi ]] && ! owned "$xpi" "$st/firefox-langpack.sha256"; then
+    rm -f "$st/firefox-langpack.sha256" "$mark"
+    echo "Existing German langpack XPI not owned by Still: left untouched"
+    exit $rc
+  fi
+  if [[ ! -e $xpi || $(cat "$mark" 2>/dev/null) != "$ff" ]]; then
+    place "$xpi" "https://releases.mozilla.org/pub/firefox/releases/$ff/linux-x86_64/xpi/de.xpi" "$st/firefox-langpack.sha256" "Firefox $ff German langpack" \
+      && echo "$ff" >"$mark" || exit 1
+  fi
+fi
+exit $rc

@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "idle": {
+    "screensaver": 0,
+    "lock": 0
+  },
+  "bar": {
+    "position": "bottom",
+    "background": "opaque",
+    "layout": {
+      "left": [],
+      "centerBegin": [],
+      "center": [
+        {
+          "id": "omarchy.clock",
+          "format": "dddd, d MMMM  HH:mm",
+          "formatAlt": "dddd, d MMMM yyyy  HH:mm",
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerEnd": [],
+      "right": [
+        {
+          "id": "still.health"
+        },
+        {
+          "id": "omarchy.network"
+        },
+        {
+          "id": "omarchy.audio"
+        },
+        {
+          "id": "omarchy.power"
+        }
+      ],
+      "tray": []
+    }
+  },
+  "dock": {
+    "position": "bottom",
+    "pinned": []
+  },
+  "plugins": [
+    {
+      "id": "still.sidebar"
+    }
+  ],
+  "disabledPlugins": [
+    "omarchy.dock"
+  ]
+}

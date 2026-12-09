@@ -1,0 +1,12 @@
+# Still: keep Firefox policy and offline XPIs synced after Firefox updates.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = firefox
+Target = firefox-i18n-de
+
+[Action]
+Description = Still: updating Firefox policy and extensions
+When = PostTransaction
+Exec = /usr/local/lib/still/still-firefox-policy

@@ -1,0 +1,8 @@
+# Still desktop files: SOURCE in repo -> TARGET relative to user's home.
+# apply.sh writes files only when missing or unmodified since the last apply.
+shell/plugins/still-sidebar              .config/omarchy/plugins/still-sidebar
+shell/plugins/still-health               .config/omarchy/plugins/still-health
+shell/theme                              .config/omarchy/themes/still
+shell/codex-flags.conf                   .config/codex-flags.conf
+shell/still.lua                          .config/hypr/still.lua
+layer/libreoffice/registrymodifications.xcu .config/libreoffice/4/user/registrymodifications.xcu

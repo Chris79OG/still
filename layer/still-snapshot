@@ -1,0 +1,27 @@
+#!/bin/bash
+# Still: verified Btrfs root snapshot gate before any system mutation.
+# Runs as root inside still-update or still-sudo. Calls omarchy-snapshot create and verifies
+# that a strictly newer root snapshot number actually exists before returning 0.
+# Exit 0 = proven new root snapshot; Exit 3 = snapshot failed, abort without changing the system.
+set -u
+is_de=0; [[ ${LANG:-} == de* ]] && is_de=1
+stop_now() {
+  if ((is_de)); then echo "Still: Die Sicherung des Systems ging nicht. Am Computer hat sich nichts geändert." >&2
+  else echo "Still: Could not create a verified system snapshot. Nothing was changed." >&2; fi
+  exit 3
+}
+latest_root() {
+  local out n
+  out=$(snapper -c root --csvout list --columns number 2>/dev/null) || return 1
+  n=$(tail -n +2 <<<"$out" | grep -v '^$')
+  [[ -z $n ]] && return 0
+  grep -qvE '^[0-9]+$' <<<"$n" && return 1
+  sort -n <<<"$n" | tail -1
+}
+before=$(latest_root) || stop_now
+omarchy-snapshot create >&2 || stop_now
+after=$(latest_root) || stop_now
+[[ -n $after ]] && (( 10#$after > 10#${before:-0} )) || stop_now
+if ((is_de)); then echo "Still: Sicherung $after des Systems ist da." >&2
+else echo "Still: System snapshot $after created." >&2; fi
+exit 0

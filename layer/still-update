@@ -1,0 +1,43 @@
+#!/bin/bash
+# Still: single-command snapshot-gated Omarchy system update.
+# 1. Hops out of NoNewPrivs if invoked from a desktop agent app.
+# 2. Creates and verifies a fresh Btrfs root snapshot (aborts if snapshot fails).
+# 3. Runs stock omarchy-update -y inside one PTY so a single password prompt covers both steps.
+# 4. Re-applies Still's shell.json keys and hyprland.lua hook after migrations.
+set -u
+is_de=0; [[ ${LANG:-} == de* ]] && is_de=1
+say() { if ((is_de)); then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+
+[[ $EUID -ne 0 ]] || { say "still-update: run as the desktop user, not root." "still-update: als normaler Benutzer ausführen, nicht als root."; exit 2; }
+
+if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status && [[ ${STILL_SUDO_HOP:-} != 1 ]]; then
+  exec /usr/local/bin/still-sudo update
+fi
+
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+if ((is_de)); then
+  export STILL_ASK_REASON="Dein Assistent möchte den Computer sichern und auf den neuesten Stand bringen."
+else
+  export STILL_ASK_REASON="Your assistant wants to snapshot the system and install updates."
+fi
+
+if [[ ${STILL_UPDATE_IN_PTY:-} != 1 ]]; then
+  STILL_UPDATE_IN_PTY=1 exec script -qefc "$0" "${XDG_RUNTIME_DIR:-/tmp}/still-update.log"
+fi
+
+say "Still: creating system snapshot..." "Still: Sicherung des Systems ..."
+sudo -k
+if ! sudo -A env OMARCHY_PATH="$OMARCHY_PATH" /usr/local/lib/still/still-snapshot; then
+  say "Still: snapshot failed. Nothing was updated." "Still: Die Sicherung ging nicht. Es wurde nichts aktualisiert."
+  exit 1
+fi
+say "Still: snapshot ready. Updating..." "Still: Sicherung fertig. Aktualisierung ..."
+OMARCHY_UPDATE_LOGGED=1 omarchy-update -y; rc=$?
+/usr/local/lib/still/still-desktop-keys || true
+if ((rc == 0)); then
+  say "Still: update complete." "Still: Aktualisierung fertig."
+else
+  say "Still: update exited with code $rc. Your snapshot from just now is safe." \
+      "Still: Die Aktualisierung brach ab (Fehler $rc). Die Sicherung von eben ist da."
+fi
+exit "$rc"

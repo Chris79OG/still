@@ -1,0 +1,6 @@
+[Unit]
+Description=Still: quiet disk SMART health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/still/still-smart

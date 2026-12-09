@@ -1,0 +1,97 @@
+#!/bin/bash
+# Still: validated, NoNewPrivs-safe maintenance actions for an AI assistant.
+# Run as the normal desktop user:
+#   still-sudo update                    snapshot + Omarchy update
+#   still-sudo rollback NUMBER           restore system to snapshot NUMBER
+#   still-sudo printer NAME URI          configure a CUPS printer (ipp/ipps/usb/dnssd)
+#   still-sudo install PACKAGE           snapshot + install an Arch repository package
+#   still-sudo remove PACKAGE            snapshot + remove a non-core package
+#
+# Why this exists:
+# Desktop agent apps (such as Codex/Electron) spawn child processes with Linux NoNewPrivs=1,
+# which blocks every setuid binary including sudo. After validating the named action and
+# arguments, still-sudo hops cleanly into the user's systemd --user session (NoNewPrivs=0,
+# full Wayland environment) and prompts with Still's own fixed-reason password card.
+# Every mutating action verifies a fresh Btrfs root snapshot via still-snapshot first.
+#
+# Exit codes: action's own; 2 = invalid action/arg; 3 = snapshot failed; 5 = session unreachable.
+set -u
+is_de=0; [[ ${LANG:-} == de* ]] && is_de=1
+msg() { if ((is_de)); then printf '%s\n' "$2" >&2; else printf '%s\n' "$1" >&2; fi; }
+
+[[ $EUID -ne 0 ]] || { msg "still-sudo: run as the desktop user, not root." "still-sudo: als normaler Benutzer ausführen, nicht als root."; exit 2; }
+
+usage() {
+  msg \
+    "Still: unsupported request; nothing changed. Allowed: update, rollback NUMBER, printer NAME URI, install PACKAGE, remove PACKAGE." \
+    "Still: Das kann ich so nicht ausführen; nichts wurde geändert. Möglich sind: update, rollback NUMMER, printer NAME ADRESSE, install PAKET, remove PAKET."
+  exit 2
+}
+
+protected='^(base|linux.*|glibc|pacman|sudo|polkit|systemd.*|dbus.*|limine.*|snapper.*|btrfs-progs|greetd.*|hypr.*|quickshell|uwsm|omarchy.*|firefox.*|cups.*|networkmanager|iwd|mkinitcpio|cryptsetup)$'
+
+action=${1:-}
+case $action in
+  update) (($# == 1)) || usage ;;
+  rollback) (($# == 2)) && [[ $2 =~ ^[0-9]{1,6}$ ]] || usage ;;
+  printer) (($# == 3)) && [[ $2 =~ ^[A-Za-z0-9_-]{1,40}$ && $3 =~ ^(ipps?|usb|dnssd)://[A-Za-z0-9._:/?=\&%+-]{1,200}$ ]] || usage ;;
+  install|remove) (($# == 2)) && [[ $2 =~ ^[a-z0-9][a-z0-9@._+-]{0,99}$ ]] || usage ;;
+  *) usage ;;
+esac
+
+if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status && [[ ${STILL_SUDO_HOP:-} != 1 ]]; then
+  if ! systemctl --user show-environment 2>/dev/null | grep -q '^WAYLAND_DISPLAY='; then
+    msg \
+      "Still: cannot reach your desktop session right now, so nothing was changed." \
+      "Still: Die grafische Sitzung ist gerade nicht erreichbar, daher wurde nichts geändert."
+    exit 5
+  fi
+  exec systemd-run --user --wait --pipe --collect --quiet --expand-environment=no \
+    --setenv=STILL_SUDO_HOP=1 -- /usr/local/bin/still-sudo "$@"
+fi
+
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+unset STILL_ASK_REASON
+case $action in
+  update) exec /usr/local/bin/still-update ;;
+  rollback) exec /usr/local/bin/still-rollback "$2" ;;
+esac
+
+name=$2
+case $action in
+  printer)
+    if ((is_de)); then reason="Dein Assistent möchte den Drucker „$name“ einrichten. Vorher wird eine Sicherung gemacht."
+    else reason="Your assistant wants to set up the printer \"$name\". A system snapshot will be created first."; fi
+    cmd=(lpadmin -p "$name" -E -v "$3" -m everywhere) ;;
+  install)
+    pacman -Si -- "$name" >/dev/null 2>&1 || {
+      msg "Still: package \"$name\" not found; nothing changed." "Still: Das Programm „$name“ wurde nicht gefunden; nichts wurde geändert."
+      exit 2
+    }
+    if ((is_de)); then reason="Dein Assistent möchte das Programm „$name“ installieren. Vorher wird eine Sicherung gemacht."
+    else reason="Your assistant wants to install \"$name\". A system snapshot will be created first."; fi
+    cmd=(pacman -S --needed --noconfirm -- "$name") ;;
+  remove)
+    pacman -Qq -- "$name" >/dev/null 2>&1 || {
+      msg "Still: package \"$name\" is not installed; nothing changed." "Still: Das Programm „$name“ ist nicht installiert; nichts wurde geändert."
+      exit 2
+    }
+    [[ ! $name =~ $protected ]] || {
+      msg "Still: \"$name\" is a core system package and will not be removed." "Still: „$name“ braucht der Computer selbst und wird nicht entfernt."
+      exit 2
+    }
+    req=$(LC_ALL=C pacman -Qi -- "$name" | sed -n 's/^Required By *: *//p')
+    [[ -z $req || $req == None ]] || {
+      msg "Still: \"$name\" is still required by: $(echo "$req" | sed 's/ /, /g'). Nothing removed." \
+          "Still: „$name“ wird noch benötigt von: $(echo "$req" | sed 's/ /, /g'). Nichts entfernt."
+      exit 2
+    }
+    if ((is_de)); then reason="Dein Assistent möchte das Programm „$name“ entfernen. Vorher wird eine Sicherung gemacht."
+    else reason="Your assistant wants to remove \"$name\". A system snapshot will be created first."; fi
+    cmd=(pacman -R --noconfirm -- "$name") ;;
+esac
+
+sudo -k
+export STILL_ASK_REASON=$reason
+exec sudo -A -- env OMARCHY_PATH="$OMARCHY_PATH" bash -c '/usr/local/lib/still/still-snapshot || exit 3; exec "$@"' \
+  still-sudo "${cmd[@]}"

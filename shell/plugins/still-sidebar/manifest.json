@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "still.sidebar",
+  "name": "Still: Sidebar",
+  "version": "1.0.0",
+  "author": "Still",
+  "description": "Calm single-focus navigation for Omarchy: permanent left sidebar, crossfading ambient home canvas, clean top close bar, settings card, and one-click page safety shield.",
+  "kinds": [
+    "menu"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "menu": "Sidebar.qml"
+  }
+}

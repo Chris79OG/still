@@ -1,0 +1,63 @@
+#!/bin/bash
+# Still: restore the OS root to a Btrfs snapshot while keeping /home untouched.
+# Supports both Omarchy boot backends: systemd-boot and Limine.
+# Usage: still-rollback NUMBER   (list numbers with: omarchy-snapshot list)
+set -u
+is_de=0; [[ ${LANG:-} == de* ]] && is_de=1
+say() { if ((is_de)); then printf '%s\n' "$2"; else printf '%s\n' "$1"; fi; }
+
+[[ $EUID -ne 0 ]] || { say "still-rollback: run as the desktop user, not root." "still-rollback: als normaler Benutzer ausführen, nicht als root."; exit 2; }
+
+if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status && [[ ${STILL_SUDO_HOP:-} != 1 ]]; then
+  exec /usr/local/bin/still-sudo rollback "$@"
+fi
+
+n=${1:-}
+[[ $n =~ ^[0-9]+$ ]] || { say "Usage: still-rollback NUMBER  (list via: omarchy-snapshot list)" "Aufruf: still-rollback NUMMER  (anzeigen via: omarchy-snapshot list)"; exit 2; }
+
+export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+stamp=$(awk -F'\t' -v k="snapshot-$n" '$1 == k { print $3; exit }' "${OMARCHY_BOOT_STORE:-/var/lib/omarchy/boot}/entries" 2>/dev/null \
+  | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}' | head -1)
+
+if ((is_de)); then
+  [[ -n $stamp ]] && stamp=" vom $(date -d "$stamp" +%-d.%-m.%Y 2>/dev/null || echo "$stamp")"
+  export STILL_ASK_REASON="Dein Assistent möchte das System auf Sicherung $n${stamp} zurücksetzen. Deine persönlichen Dateien bleiben erhalten."
+else
+  [[ -n $stamp ]] && stamp=" from $stamp"
+  export STILL_ASK_REASON="Your assistant wants to roll the system back to snapshot $n${stamp}. Your personal files stay untouched."
+fi
+
+sudo -k
+backend=$(omarchy-boot-backend 2>/dev/null || true)
+booted=$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline)
+
+case $backend in
+  systemd-boot)
+    if ! sudo -A env OMARCHY_PATH="$OMARCHY_PATH" omarchy-boot-sync restore-stage "$n"; then
+      say "Still: rollback could not be completed. Please do not reboot yet." \
+          "Still: Das Zurücksetzen konnte nicht abgeschlossen werden. Bitte starte den Computer jetzt noch nicht neu."
+      exit 1
+    fi
+    say "Still: snapshot $n is staged for the next reboot. Your personal files stay untouched." \
+        "Still: Beim nächsten Neustart ist das System wieder auf Stand $n. Deine Dateien bleiben erhalten."
+    say "Still: cancel before rebooting with: sudo -A omarchy-boot-sync restore-cancel" \
+        "Still: Abbrechen vor dem Neustart: sudo -A omarchy-boot-sync restore-cancel" ;;
+  limine)
+    if [[ $booted == "$n" ]]; then
+      if ! sudo -A limine-snapper-restore; then
+        say "Still: rollback could not be completed. Please do not reboot yet." \
+            "Still: Das Zurücksetzen konnte nicht abgeschlossen werden. Bitte starte den Computer jetzt noch nicht neu."
+        exit 1
+      fi
+      say "Still: system restored to snapshot $n; active after the next reboot. Your files stay untouched." \
+          "Still: Das System ist auf Stand $n gesetzt und nach dem nächsten Neustart aktiv. Deine Dateien bleiben erhalten."
+    else
+      say "Still: on Limine, pick \"Snapshots\" -> $n in the boot menu first, then run: still-rollback $n" \
+          "Still: Wähle beim Start im Menü \"Snapshots\" die Sicherung $n aus und führe danach noch einmal aus: still-rollback $n"
+      exit 3
+    fi ;;
+  *)
+    say "Still: unknown boot backend (\"${backend:-unknown}\"). Nothing was changed." \
+        "Still: Startverfahren nicht erkannt (\"${backend:-unbekannt}\"). Nichts wurde geändert."
+    exit 4 ;;
+esac

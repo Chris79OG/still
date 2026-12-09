@@ -1,0 +1,18 @@
+# Still configuration — read by apply.sh from /etc/still/still.conf (mode 0600, root only).
+
+# Required: the normal Omarchy desktop user created during OS installation.
+# They own the machine (wheel group); their login password is the sole consent for system changes.
+STILL_USER=
+
+# Interface and assistant language: "en" (default) or "de".
+STILL_LANG=en
+
+# Optional: remote maintenance helper over SSH (key-only, disabled when HELPER_SSH_KEY is empty).
+# HELPER_LOGIN: separate maintenance account created in wheel (must differ from STILL_USER).
+# HELPER_SSH_KEY: single OpenSSH public key line.
+# HELPER_PASSWORD_HASH: optional SHA-512 hash (openssl passwd -6) for sudo over SSH.
+# HELPER_LAN_CIDR: optional LAN subnet allowed through ufw on port 22 (e.g. 192.168.1.0/24).
+HELPER_LOGIN=helper
+HELPER_SSH_KEY=
+HELPER_PASSWORD_HASH=
+HELPER_LAN_CIDR=

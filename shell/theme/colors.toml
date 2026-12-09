@@ -1,0 +1,34 @@
+# Still: warm paper-and-ink light editorial theme for Omarchy.
+# Limestone paper (#F6F5F0), deep pine ink (#18261F), gentian blue (#2448A6),
+# meadow green (#2F7A45), rosehip red (#A32720, reserved for real warnings).
+mode = "light"
+
+accent = "#2448A6"
+selection = "#D9D6CC"
+muted = "#8A948E"
+
+background = "#F6F5F0"
+dark_background = "#ECEAE2"
+darker_background = "#E0DDD3"
+lighter_background = "#FFFFFF"
+
+foreground = "#18261F"
+dark_foreground = "#6B7770"
+light_foreground = "#2E3D35"
+bright_foreground = "#18261F"
+
+red = "#A32720"
+yellow = "#B7791F"
+orange = "#C0602A"
+green = "#2F7A45"
+cyan = "#2A7F86"
+blue = "#2448A6"
+magenta = "#8A3F7A"
+brown = "#6B4A2B"
+
+bright_red = "#A32720"
+bright_yellow = "#B7791F"
+bright_green = "#2F7A45"
+bright_cyan = "#2A7F86"
+bright_blue = "#2448A6"
+bright_magenta = "#8A3F7A"

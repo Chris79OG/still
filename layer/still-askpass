@@ -1,0 +1,173 @@
+#!/usr/bin/python3 -I
+"""Still: calm native Wayland password consent card for sudo -A.
+
+Wired via /etc/sudo.conf ("Path askpass /usr/local/bin/still-askpass").
+Shows a single centered overlay card stating the exact reason (STILL_ASK_REASON)
+and prints the entered password to stdout. Cancel, Escape, or closing prints nothing
+and exits 1 so sudo aborts cleanly.
+"""
+import os
+import sys
+import time
+
+LAYER_SHELL = "/usr/lib/libgtk4-layer-shell.so"
+if os.path.exists(LAYER_SHELL) and LAYER_SHELL not in os.environ.get("LD_PRELOAD", ""):
+    env = dict(os.environ, LD_PRELOAD=(LAYER_SHELL + " " + os.environ.get("LD_PRELOAD", "")).strip())
+    os.execve(sys.executable, [sys.executable, "-I"] + sys.argv, env)
+
+import gi  # noqa: E402
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+try:
+    gi.require_version("Gtk4LayerShell", "1.0")
+    from gi.repository import Gtk4LayerShell as LayerShell  # noqa: E402
+except (ValueError, ImportError):
+    LayerShell = None
+
+IS_DE = os.environ.get("LANG", "").lower().startswith("de")
+T = {
+    "en": {
+        "default_why": "A system change has been requested on this computer.",
+        "window": "Password",
+        "title": "Your password, please",
+        "hint": "If you want this to go ahead, enter your login password. Otherwise click Cancel and nothing will change.",
+        "again": "That password did not match. Please try again.",
+        "placeholder": "Password",
+        "cancel": "Cancel",
+        "allow": "Allow",
+    },
+    "de": {
+        "default_why": "Am Computer soll etwas geändert werden.",
+        "window": "Passwort",
+        "title": "Dein Passwort, bitte",
+        "hint": "Wenn du das willst, gib dein Anmelde-Passwort ein. Wenn nicht, klicke auf Abbrechen – dann bleibt alles, wie es ist.",
+        "again": "Das Passwort stimmte nicht. Versuch es noch einmal.",
+        "placeholder": "Passwort",
+        "cancel": "Abbrechen",
+        "allow": "Erlauben",
+    },
+}["de" if IS_DE else "en"]
+
+WHY = " ".join(os.environ.get("STILL_ASK_REASON", "").split())[:220] or T["default_why"]
+
+runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+mark = os.path.join(runtime, f"still-askpass.{os.getppid()}")
+try:
+    again = time.time() - os.stat(mark).st_mtime < 60
+except OSError:
+    again = False
+try:
+    with open(mark, "w"):
+        pass
+except OSError:
+    pass
+
+CSS = b"""
+window.still { background: rgba(24, 38, 31, 0.55); }
+.card {
+  background: #F6F5F0; border-radius: 24px; padding: 32px 36px;
+  border: 2px solid #2448A6;
+}
+.card label { color: #18261F; font-family: "Atkinson Hyperlegible Next"; font-size: 21px; }
+.card label.title { font-family: "Young Serif"; font-size: 34px; }
+.card label.why { font-size: 23px; font-weight: bold; }
+.card label.again { color: #A33A2A; font-weight: bold; }
+.card entry {
+  font-family: "Atkinson Hyperlegible Next"; font-size: 24px; min-height: 56px;
+  border-radius: 12px; border: 2px solid #D9D6CC; background: #FFFFFF; color: #18261F; padding: 0 14px;
+}
+.card entry:focus-within { border-color: #2448A6; }
+.card button {
+  font-family: "Atkinson Hyperlegible Next"; font-size: 21px; font-weight: bold;
+  min-height: 56px; padding: 0 28px; border-radius: 12px;
+  background: #FFFFFF; color: #2448A6; border: 2px solid #2448A6; box-shadow: none;
+}
+.card button.primary { background: #2448A6; color: #FFFFFF; }
+.card button label { color: #2448A6; font-weight: bold; }
+.card button.primary label { color: #FFFFFF; }
+"""
+
+
+class Ask(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id=None)
+        self.answer = None
+
+    def do_activate(self):
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1
+        )
+        win = Gtk.ApplicationWindow(application=self, title=T["window"])
+        win.add_css_class("still")
+        if LayerShell and LayerShell.is_supported():
+            LayerShell.init_for_window(win)
+            LayerShell.set_namespace(win, "still-askpass")
+            LayerShell.set_layer(win, LayerShell.Layer.OVERLAY)
+            LayerShell.set_keyboard_mode(win, LayerShell.KeyboardMode.EXCLUSIVE)
+            for edge in (LayerShell.Edge.TOP, LayerShell.Edge.BOTTOM, LayerShell.Edge.LEFT, LayerShell.Edge.RIGHT):
+                LayerShell.set_anchor(win, edge, True)
+            LayerShell.set_exclusive_zone(win, -1)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        card.add_css_class("card")
+        card.set_halign(Gtk.Align.CENTER)
+        card.set_valign(Gtk.Align.CENTER)
+        card.set_size_request(620, -1)
+
+        def text(words, css=None):
+            label = Gtk.Label(label=words, xalign=0, wrap=True, max_width_chars=44)
+            if css:
+                label.add_css_class(css)
+            card.append(label)
+            return label
+
+        text(T["title"], "title")
+        text(WHY, "why")
+        text(T["hint"])
+        if again:
+            text(T["again"], "again")
+
+        self.entry = Gtk.PasswordEntry(show_peek_icon=True)
+        self.entry.set_property("placeholder-text", T["placeholder"])
+        self.entry.connect("activate", lambda *_: self.done(True))
+        card.append(self.entry)
+
+        row = Gtk.Box(spacing=12, halign=Gtk.Align.END)
+        row.set_margin_top(8)
+        cancel = Gtk.Button(label=T["cancel"])
+        cancel.connect("clicked", lambda *_: self.done(False))
+        allow = Gtk.Button(label=T["allow"])
+        allow.add_css_class("primary")
+        allow.connect("clicked", lambda *_: self.done(True))
+        row.append(cancel)
+        row.append(allow)
+        card.append(row)
+
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _c, key, *_: key == Gdk.KEY_Escape and (self.done(False) or True))
+        win.add_controller(keys)
+        win.connect("close-request", lambda *_: (self.done(False), False)[1])
+
+        win.set_child(card)
+        win.present()
+        self.entry.grab_focus()
+        self.win = win
+
+    def done(self, ok):
+        if self.answer is None:
+            self.answer = self.entry.get_text() if ok else ""
+        GLib.idle_add(self.quit)
+
+
+app = Ask()
+app.run([])
+if app.answer:
+    sys.stdout.write(app.answer + "\n")
+    sys.stdout.flush()
+    sys.exit(0)
+sys.exit(1)

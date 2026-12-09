@@ -1,0 +1,18 @@
+# Still: clean Codex / ChatGPT Desktop defaults (~/.codex/config.toml).
+# No managed admin lock file. Everyday help runs smoothly without technical approval popups;
+# system-level mutations go through still-sudo with a native password consent card and a
+# verified Btrfs snapshot first.
+
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+model_reasoning_effort = "medium"
+
+[features]
+memories = true
+
+[memories]
+generate_memories = true
+use_memories = true
+
+[projects."__STILL_HOME__"]
+trust_level = "trusted"

@@ -1,0 +1,141 @@
+#!/usr/bin/python3 -I
+"""Still: offline rule evaluator for the one-click "Check Page" shield.
+
+stdin:  short UTF-8 window title excerpt, then EOF.
+stdout: one JSON line: {"status": "warn" | "calm", "title": ..., "advice": ..., "categories": [...]}
+
+No URLs, account data, files, subprocesses, or network are touched.
+Two calm/clear outcomes:
+  warn  a combination typical of tech-support / phishing scams (red border + clear advice).
+  calm  everything else (neutral frame, never falsely claiming a page is "verified safe").
+"""
+import json
+import os
+import re
+import sys
+import unicodedata
+
+MAX_BYTES = 16_384
+IS_DE = os.environ.get("LANG", "").lower().startswith("de")
+
+TEXT = {
+    "en": {
+        "warn_title": "Pause — take a closer look",
+        "calm_title": "Nothing suspicious stands out.",
+        "calm_advice": "Nothing unusual shows up in the page title. If something still feels off, check the address bar or ask your assistant.",
+        "empty_title": "Nothing to inspect here.",
+        "empty_advice": "If the page still feels strange, check the address bar at the top or ask your assistant.",
+        "afterwards": "If you already shared a code or approved a payment, contact your bank directly via their official number.",
+        "alarm": "A website cannot know whether your computer or account is locked or infected. Close the page.",
+        "call": "Do not call any phone number shown on a pop-up page. If someone is already on the line, hang up.",
+        "code": "Keep passwords, PINs, TANs, and verification codes strictly to yourself.",
+        "install": "Do not download or install software pushed by a pop-up.",
+        "payment": "Do not approve an unexpected payment or gift-card request.",
+        "remote": "Never allow unsolicited remote access or screen sharing.",
+    },
+    "de": {
+        "warn_title": "Vorsicht – halte kurz an",
+        "calm_title": "Hier fällt nichts Verdächtiges auf.",
+        "calm_advice": "Im Titel der Seite fällt mir nichts auf. Wenn dir trotzdem etwas komisch vorkommt, schau kurz oben in die Adresszeile – oder frag deinen Assistenten.",
+        "empty_title": "Dazu kann ich nichts sagen.",
+        "empty_advice": "Wenn dir die Seite komisch vorkommt, schau kurz oben in die Adresszeile – oder frag deinen Assistenten.",
+        "afterwards": "Wenn du schon etwas weitergegeben oder freigegeben hast, melde dich direkt über die offizielle Nummer bei deiner Bank.",
+        "alarm": "Eine Internetseite kann nicht wissen, ob dein Computer oder dein Konto gesperrt ist oder einen Virus hat. Schließ die Seite.",
+        "call": "Ruf die angezeigte Nummer nicht an. Wenn du bereits mit jemandem sprichst, leg auf.",
+        "code": "Behalte Passwörter, PIN, TAN und Bestätigungscodes für dich.",
+        "install": "Installiere die verlangte Software nicht.",
+        "payment": "Gib keine fremde Zahlung oder Gutscheinkarte frei.",
+        "remote": "Erlaube keinen fremden Fernzugriff und teile deinen Bildschirm nicht.",
+    },
+}["de" if IS_DE else "en"]
+
+RISKS = (
+    ("call", re.compile(
+        r"\b(?:anruf\w*|telefon\w*|hotline|rufnummer|rückruf|supportnummer|call|toll[ -]free)\b"
+        r"|\b(?:ruf|rufe|rufen|wähl|wählen)\b.{0,64}\b(?:an|nummer|support|kundendienst)\b"
+        r"|\b(?:support|kundendienst|hilfe)\b.{0,24}(?:\+\d|\b0\d{2})"
+    ), TEXT["call"]),
+    ("code", re.compile(
+        r"\b(?:pin|tan|otp|passwort|kennwort|password|codes?|push[ -]?tan|photo[ -]?tan|"
+        r"sms[ -]?(?:code|tan)|freigabecode|sicherheitscodes?|einmalcodes?|bestätigungscodes?|"
+        r"authenticator|verification code|one[ -]?time (?:code|password))\b"
+    ), TEXT["code"]),
+    ("install", re.compile(
+        r"\b(?:install\w*|herunterlad\w*|download\w*|setup\b|einrichtungsprogramm|"
+        r"lade\b.{0,48}\bherunter)\b"
+    ), TEXT["install"]),
+    ("payment", re.compile(
+        r"\b(?:zahlung\w*|(?:be|ein|an|nach)zahl\w*|zahlen\s+sie|überweis\w*|freigeb\w*|freigabe\w*|"
+        r"gutschein\w*|guthabenkarte\w*|geschenkkarte\w*|paysafe\w*|bitcoin\w*|geldtransfer|"
+        r"geld\s+(?:senden|schicken|transferieren)|payment|pay|transfer\s+(?:funds|money)|gift[ -]?cards?)\b"
+    ), TEXT["payment"]),
+    ("remote", re.compile(
+        r"\b(?:fern(?:zugriff|wartung|steuerung|hilfe)|anydesk|teamviewer|awe\s*sun|quick\s*assist|"
+        r"remote[ -]?(?:access|control|desktop|support)|bildschirm(?:freigabe|übertragung)|"
+        r"bildschirm\b.{0,48}\b(?:teilen|freigeben)|(?:teil|teile|teilen|share)\b.{0,48}\b(?:bildschirm|screen)|"
+        r"sitzungscode|screen\s*shar\w*)\b"
+    ), TEXT["remote"]),
+)
+
+SUPPORT_NUMBER = re.compile(
+    r"\b(?:support|kundendienst|kundenservice|hilfe|hotline|helpline|helpdesk|techniker|servicenummer)\b.{0,32}(?:\+\d{1,2}|\b0\d{2,4}|1[- ]?8(?:00|88|77|66|55|44|33))[ /-]?\d[\d /-]{3,}"
+    r"|(?:\+\d{1,2}|\b0\d{2,4}|1[- ]?8(?:00|88|77|66|55|44|33))[ /-]?\d[\d /-]{3,}.{0,32}\b(?:support|kundendienst|kundenservice|hotline|helpline|helpdesk|techniker)\b"
+)
+
+ALARM = re.compile(
+    r"\b(?:ihr|ihre|ihrem|ihren|ihres|dein|deine|deinem|deinen|your)\s+"
+    r"(?:computer|pc|rechner|laptop|gerät|device|system|windows|konto|account|zugang|online[ -]?banking)\b"
+    r".{0,48}\b(?:gesperrt|blockiert|infiziert|gehackt|gefährdet|eingeschränkt|deaktiviert|in gefahr|"
+    r"locked|blocked|infected|hacked|suspended|compromised)\b"
+    r"|\b(?:virus|viren|trojaner|trojan|schadsoftware|malware|spyware)\b.{0,48}\b(?:gefunden|entdeckt|erkannt|festgestellt|detected|found)\b"
+    r"|\b\d+\s+(?:viren|bedrohungen|threats|viruses)\b"
+)
+
+PRESSURE = re.compile(
+    r"\b(?:sofort\w*|umgehend|dringend\w*|unverzüglich|letzte\s+(?:mahnung|warnung|chance|erinnerung)|"
+    r"innerhalb\s+von\s+\d+\s+(?:stunden|minuten)|within\s+\d+\s+(?:hours?|minutes?)|"
+    r"immediately|urgent\w*|act\s+now|final\s+warning|"
+    r"gesperrt|sperrung|blockiert|eingeschränkt|deaktiviert|gehackt|infiziert|virus\w*|viren\w*|trojaner\w*|"
+    r"schadsoftware|malware|spyware|sicherheitswarnung|security\s+alert|warnung|bedrohung\w*|fehlercode|error\s+code|"
+    r"locked|suspended|infected|"
+    r"(?:microsoft|windows|apple|google|amazon|paypal)[ -]?(?:support|sicherheit\w*|kundendienst|hilfe|security|defender)|"
+    r"technischer\s+support|tech\s+support|sicherheitsabteilung|sicherheitsteam|"
+    r"gewonnen|glückwunsch|gewinnbenachrichtigung|erbschaft|congratulations|you\s+won)\b"
+)
+
+HANDOVER = re.compile(
+    r"\b(?:durchgeben|durchsagen|nennen|nenne|mitteilen|teilen\s+sie\b.{0,48}\bmit|"
+    r"weitergeben|vorlesen|diktieren|read\s+out|tell\s+us\s+your|share\s+your\s+code)\b"
+)
+
+
+def evaluate(excerpt):
+    text = unicodedata.normalize("NFKC", excerpt).casefold()
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    text = " ".join(text.split())
+    risks = [(category, advice) for category, cue, advice in RISKS if cue.search(text)]
+    names = {category for category, _ in risks}
+    alarm = bool(ALARM.search(text))
+    number = bool(SUPPORT_NUMBER.search(text))
+    if number and "call" not in names:
+        risks.insert(0, RISKS[0][::2])
+        names.add("call")
+    pushed = bool(PRESSURE.search(text) or HANDOVER.search(text))
+    warn = ("remote" in names or alarm or number or (len(names) >= 2 and "call" in names)
+            or (bool(names) and pushed))
+    if warn:
+        lines = ([TEXT["alarm"]] if alarm else []) + [advice for _, advice in risks] + [TEXT["afterwards"]]
+        return {
+            "status": "warn",
+            "title": TEXT["warn_title"],
+            "advice": " ".join(lines),
+            "categories": (["alarm"] if alarm else []) + [category for category, _ in risks],
+        }
+    if not any(ch.isalpha() for ch in text.replace("\ufffd", "")):
+        return {"status": "calm", "title": TEXT["empty_title"], "advice": TEXT["empty_advice"], "categories": []}
+    return {"status": "calm", "title": TEXT["calm_title"], "advice": TEXT["calm_advice"], "categories": []}
+
+
+if __name__ == "__main__":
+    data = sys.stdin.buffer.read(MAX_BYTES)
+    print(json.dumps(evaluate(data.decode("utf-8", errors="replace")), ensure_ascii=False))

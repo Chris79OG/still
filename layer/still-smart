@@ -1,0 +1,10 @@
+#!/bin/bash
+# Still: quiet disk SMART health check writing "ok" or "failing" to /run/still/smart.
+set -u
+word=ok
+for dev in $(lsblk -dno PATH,TYPE | awk '$2 == "disk" { print $1 }'); do
+  out=$(smartctl -H "$dev" 2>/dev/null) || true
+  if grep -qiE 'FAILED|FAILING' <<<"$out"; then word=failing; fi
+done
+install -d -m 0755 /run/still
+printf '%s\n' "$word" >/run/still/smart.new && mv /run/still/smart.new /run/still/smart
