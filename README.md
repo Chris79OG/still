@@ -133,4 +133,5 @@ still/
 
 - **Still** code and scripts: [MIT License](LICENSE).
 - **Fonts:** Atkinson Hyperlegible Next and Young Serif — SIL Open Font License 1.1 (license files included in `shell/fonts/`).
+- **Ambient Wallpapers (`shell/theme/backgrounds/`):** All 15 nature scene images (`meadow-01..05.jpg`, `lake-01..05.jpg`, `winter-01..05.jpg`) are original AI-generated artwork created specifically for Still, re-encoded without EXIF or embedded metadata, and released under CC0 1.0 / MIT.
 - Built on top of [Omarchy](https://omarchy.org); companion voice inspired by Peter Steinberger's `SOUL.md` philosophy.
